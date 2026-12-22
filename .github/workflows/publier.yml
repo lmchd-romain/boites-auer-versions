@@ -1,0 +1,37 @@
+# Écrit par scripts/publier-version.sh du dépôt (privé) de l'app : ne pas modifier ici.
+#
+# La clé de l'app sait pousser des fichiers, pas créer une version. Elle dépose donc l'installeur en
+# morceaux (GitHub refuse un fichier de plus de 100 Mo) sur la branche `arrivee`, et ce passage le
+# recolle, contrôle son empreinte, crée la version, puis efface la branche.
+name: Publier
+
+on:
+  push:
+    branches: [arrivee]
+
+permissions:
+  contents: write
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Recoller, contrôler, publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd arrivee
+          version=$(sed -n 's/^version: //p' latest.yml)
+          installeur=$(sed -n 's/^path: //p' latest.yml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$installeur" =~ ^[A-Za-z0-9-]+\.exe$ ]]
+          cat morceau-* > "$installeur"
+          attendu=$(sed -n 's/^sha512: //p' latest.yml)
+          obtenu=$(openssl dgst -sha512 -binary "$installeur" | base64 -w0)
+          [ "$attendu" = "$obtenu" ] || { echo "::error::Installeur abîmé en route."; exit 1; }
+          gh release create "v$version" "$installeur" "$installeur.blockmap" latest.yml \
+            --target main --latest --title "Version $version" \
+            --notes "Télécharger $installeur, puis double-cliquer dessus. Déjà installée, l'app se met à jour seule."
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/arrivee"
